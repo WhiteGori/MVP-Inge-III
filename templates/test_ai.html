@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Agente de Stock AI</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f4f6f8;
+      padding: 2rem;
+      max-width: 600px;
+      margin: auto;
+    }
+    h1 {
+      text-align: center;
+      color: #2c3e50;
+    }
+    label {
+      font-weight: bold;
+      margin-top: 1rem;
+      display: block;
+    }
+    input, textarea {
+      width: 100%;
+      padding: 0.6rem;
+      margin-top: 0.4rem;
+      margin-bottom: 1rem;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      box-sizing: border-box;
+    }
+    button {
+      background-color: #3498db;
+      color: white;
+      padding: 0.7rem 1.2rem;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 1rem;
+      width: 100%;
+    }
+    button:hover {
+      background-color: #2980b9;
+    }
+    pre {
+      background-color: #ecf0f1;
+      padding: 1rem;
+      border-radius: 6px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>🤖 Asistente de Reabastecimiento</h1>
+
+  <label for="cliente">Cliente ID:</label>
+  <input type="text" id="cliente" value="cliente1">
+
+  <label for="pregunta">Pregunta al agente:</label>
+  <textarea id="pregunta" rows="4" cols="50">¿Qué productos necesito reabastecer esta semana?</textarea>
+
+  <button onclick="consultar()">Preguntar</button>
+
+  <p><strong>Respuesta:</strong></p>
+  <pre id="respuesta">...</pre>
+
+  <script>
+    function consultar() {
+      const cliente = document.getElementById("cliente").value.trim();
+      const pregunta = document.getElementById("pregunta").value.trim();
+
+      fetch(`/preguntar/${cliente}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pregunta })
+      })
+      .then(res => res.json())
+      .then(data => {
+        document.getElementById("respuesta").textContent = data.respuesta || "⚠️ Sin respuesta.";
+      })
+      .catch(err => {
+        document.getElementById("respuesta").textContent = "⚠️ Error al consultar el agente.";
+        console.error(err);
+      });
+    }
+  </script>
+</body>
+</html>
+
+

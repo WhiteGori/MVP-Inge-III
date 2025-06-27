@@ -1,0 +1,139 @@
+import os
+import numpy as np
+import pandas as pd
+from flask import Flask, request, jsonify, render_template
+from flask_cors import CORS
+from sklearn.ensemble import RandomForestClassifier
+import joblib
+import google.generativeai as genai
+
+# ================
+# CONFIGURACIÓN FLASK
+# ================
+app = Flask(__name__)
+CORS(app)
+
+# ========================
+# CONFIGURAR GEMINI API
+# ========================
+api_key = "AIzaSyADtH5N_aeORO5NqlElYPN_m00xeXJV-iQ"
+if not api_key:
+    raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
+genai.configure(api_key=api_key)
+
+# ===========================
+# DATOS FAKE POR CLIENTE
+# ===========================
+def generar_datos_cliente(cliente_id):
+    np.random.seed(hash(cliente_id) % 2**32)
+    productos = [
+        "Mouse", "Teclado", "Monitor", "Auriculares", "Laptop",
+        "Tablet", "Impresora", "Router", "Webcam", "Disco externo"
+    ]
+    df = pd.DataFrame({
+        "producto": productos,
+        "stock_actual": np.random.randint(5, 50, size=len(productos)),
+        "ventas_ultimos_7_dias": np.random.randint(3, 30, size=len(productos)),
+    })
+    df["reabastecer"] = df["stock_actual"] < df["ventas_ultimos_7_dias"]
+    return df
+
+# ===========================
+# MODELO POR CLIENTE
+# ===========================
+def obtener_modelo_para_cliente(cliente_id, df_cliente):
+    modelo_path = f"modelos/modelo_{cliente_id}.pkl"
+    if os.path.exists(modelo_path):
+        model = joblib.load(modelo_path)
+    else:
+        X = df_cliente[["stock_actual", "ventas_ultimos_7_dias"]]
+        y = df_cliente["reabastecer"]
+        model = RandomForestClassifier()
+        model.fit(X, y)
+        os.makedirs("modelos", exist_ok=True)
+        joblib.dump(model, modelo_path)
+    return model
+
+# ========================
+# INFORME RESTOCK
+# ========================
+def calcular_cantidad_a_pedir(stock, ventas):
+    proyeccion = int(ventas * 2 * 1.2)
+    return max(0, proyeccion - stock)
+
+def obtener_informe_restock(df_cliente, model):
+    X = df_cliente[["stock_actual", "ventas_ultimos_7_dias"]]
+    predicciones = model.predict(X)
+    df_cliente["prediccion_restock"] = predicciones
+
+    sugerencias = df_cliente[df_cliente["prediccion_restock"] == True]
+    if sugerencias.empty:
+        return "No hay productos que necesiten reabastecimiento por el momento."
+
+    detalles = "📦 Productos sugeridos para reabastecer:\n"
+    for _, row in sugerencias.iterrows():
+        cantidad = calcular_cantidad_a_pedir(row["stock_actual"], row["ventas_ultimos_7_dias"])
+        detalles += f"- {row['producto']}: pedir {cantidad} unidades (stock: {row['stock_actual']}, ventas: {row['ventas_ultimos_7_dias']})\n"
+    return detalles
+
+# ========================
+# AGENTE GEMINI
+# ========================
+def responder_con_gemini(pregunta_usuario, tabla, info_restock):
+    try:
+        prompt = f"""
+Sos un experto en gestión de stock y reabastecimiento.
+Respondé la siguiente pregunta basada en la información que te doy.
+
+Datos de inventario:
+{tabla}
+
+Informe de restock:
+{info_restock}
+
+Pregunta del usuario:
+{pregunta_usuario}
+        """.strip()
+
+        model = genai.GenerativeModel("gemini-1.5-pro")  # Usar modelo compatible
+        response = model.generate_content(prompt)
+        return response.text
+    except Exception as e:
+        return f"⚠️ Error al comunicarse con Gemini: {str(e)}"
+
+# ========================
+# RUTA PRINCIPAL
+# ========================
+@app.route('/preguntar/<cliente_id>', methods=['POST'])
+def preguntar(cliente_id):
+    data = request.get_json()
+    pregunta = data.get("pregunta", "")
+
+    if not pregunta:
+        return jsonify({"error": "Falta el campo 'pregunta'."}), 400
+
+    df_cliente = generar_datos_cliente(cliente_id)
+    model = obtener_modelo_para_cliente(cliente_id, df_cliente)
+    info = obtener_informe_restock(df_cliente, model)
+
+    # ✅ Convertir a tabla para mostrar al usuario o agente
+    tabla_dict = df_cliente[["producto", "stock_actual", "ventas_ultimos_7_dias"]].to_dict(orient="records")
+
+    respuesta = responder_con_gemini(pregunta, tabla=tabla_dict, info_restock=info)
+
+    return jsonify({
+        "respuesta": respuesta,
+        "tabla": tabla_dict
+    })
+
+# ========================
+# INICIO
+# ========================
+
+@app.route("/test")
+def test():
+    return render_template("test_ai.html")
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
