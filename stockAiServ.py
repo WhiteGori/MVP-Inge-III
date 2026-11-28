@@ -16,7 +16,7 @@ CORS(app)
 # ========================
 # CONFIGURAR GEMINI API
 # ========================
-api_key = "AIzaSyADtH5N_aeORO5NqlElYPN_m00xeXJV-iQ"
+api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
     raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
 genai.configure(api_key=api_key)
@@ -43,9 +43,13 @@ def generar_datos_cliente(cliente_id):
 # ===========================
 def obtener_modelo_para_cliente(cliente_id, df_cliente):
     modelo_path = f"modelos/modelo_{cliente_id}.pkl"
+    model = None
     if os.path.exists(modelo_path):
-        model = joblib.load(modelo_path)
-    else:
+        try:
+            model = joblib.load(modelo_path)
+        except Exception:
+            model = None  # pkl incompatible con la versión instalada de scikit-learn: se reentrena
+    if model is None:
         X = df_cliente[["stock_actual", "ventas_ultimos_7_dias"]]
         y = df_cliente["reabastecer"]
         model = RandomForestClassifier()
@@ -95,7 +99,7 @@ Pregunta del usuario:
 {pregunta_usuario}
         """.strip()
 
-        model = genai.GenerativeModel("gemini-1.5-pro")  # Usar modelo compatible
+        model = genai.GenerativeModel(os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
         response = model.generate_content(prompt)
         return response.text
     except Exception as e:
