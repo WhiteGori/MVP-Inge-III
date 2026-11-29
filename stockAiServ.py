@@ -26,7 +26,7 @@ if not api_key:
 # Modelos preferidos, separados por coma. Ej: set GEMINI_MODEL=gemini-3.8-flash,otro-modelo
 # Si todos fallan, se prueban automáticamente otros modelos Gemini disponibles para la API key.
 GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").split(",") if m.strip()]
-MAX_MODELOS_ALTERNATIVOS = 5
+MAX_MODELOS_ALTERNATIVOS = 6
 _modelos_alternativos = None
 
 
@@ -51,16 +51,30 @@ def obtener_modelos_alternativos():
         print(f"No se pudo obtener la lista de modelos de Gemini: {e}")
         return []
 
-    def prioridad(nombre):
-        # Primero los "flash" (rápidos y baratos), después "flash-lite", después "pro"; versiones estables antes que preview/exp
-        tipo = 0 if "flash" in nombre and "lite" not in nombre else 1 if "lite" in nombre else 2 if "pro" in nombre else 3
-        inestable = 1 if ("preview" in nombre or "exp" in nombre) else 0
-        return (tipo, inestable)
+    def familia(nombre):
+        if "lite" in nombre:
+            return "flash-lite"
+        if "flash" in nombre:
+            return "flash"
+        if "pro" in nombre:
+            return "pro"
+        return "otro"
 
-    # Ordenar por nombre descendente (versiones más nuevas primero) y luego por prioridad (sort estable)
+    # Dentro de cada familia: versiones estables antes que preview/exp, y las más nuevas primero
     candidatos.sort(reverse=True)
-    candidatos.sort(key=prioridad)
-    _modelos_alternativos = candidatos[:MAX_MODELOS_ALTERNATIVOS]
+    candidatos.sort(key=lambda n: 1 if ("preview" in n or "exp" in n) else 0)
+    grupos = {}
+    for nombre in candidatos:
+        grupos.setdefault(familia(nombre), []).append(nombre)
+
+    # Alternar entre familias (flash, flash-lite, pro, ...): si una familia está saturada, la otra quizás no
+    orden_familias = ["flash", "flash-lite", "pro", "otro"]
+    elegidos = []
+    while len(elegidos) < MAX_MODELOS_ALTERNATIVOS and any(grupos.get(f) for f in orden_familias):
+        for f in orden_familias:
+            if grupos.get(f) and len(elegidos) < MAX_MODELOS_ALTERNATIVOS:
+                elegidos.append(grupos[f].pop(0))
+    _modelos_alternativos = elegidos
     print(f"Modelos alternativos de Gemini: {_modelos_alternativos}")
     return _modelos_alternativos
 # timeout en milisegundos: si Gemini no responde en 60 s, se devuelve un error en vez de quedar trabado
@@ -163,6 +177,8 @@ Pregunta del usuario:
                 print(f"Gemini falló con {modelo}: error {getattr(e, 'code', '') or e}")
                 if getattr(e, "code", None) in (400, 401, 403):
                     raise  # API key inválida o sin permisos: otro modelo no lo arregla
+                if getattr(e, "code", None) == 404 and _modelos_alternativos and modelo in _modelos_alternativos:
+                    _modelos_alternativos.remove(modelo)  # modelo retirado: no volver a probarlo
                 # 503 (saturado) o 429 (límite de uso): esperar y reintentar; otros errores: pasar al siguiente modelo
                 if getattr(e, "code", None) in (429, 503) and intento < intentos - 1:
                     time.sleep(2 * (intento + 1))
