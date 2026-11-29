@@ -1,11 +1,13 @@
 import os
+import warnings
 import numpy as np
 import pandas as pd
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 from sklearn.ensemble import RandomForestClassifier
 import joblib
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 # ================
 # CONFIGURACIÓN FLASK
@@ -19,7 +21,9 @@ CORS(app)
 api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
     raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
-genai.configure(api_key=api_key)
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+# timeout en milisegundos: si Gemini no responde en 60 s, se devuelve un error en vez de quedar trabado
+gemini_client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
 
 # ===========================
 # DATOS FAKE POR CLIENTE
@@ -46,9 +50,12 @@ def obtener_modelo_para_cliente(cliente_id, df_cliente):
     model = None
     if os.path.exists(modelo_path):
         try:
-            model = joblib.load(modelo_path)
+            with warnings.catch_warnings():
+                # pkl guardado con otra versión de scikit-learn: tratarlo como error y reentrenar
+                warnings.simplefilter("error")
+                model = joblib.load(modelo_path)
         except Exception:
-            model = None  # pkl incompatible con la versión instalada de scikit-learn: se reentrena
+            model = None
     if model is None:
         X = df_cliente[["stock_actual", "ventas_ultimos_7_dias"]]
         y = df_cliente["reabastecer"]
@@ -99,8 +106,7 @@ Pregunta del usuario:
 {pregunta_usuario}
         """.strip()
 
-        model = genai.GenerativeModel(os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"))
-        response = model.generate_content(prompt)
+        response = gemini_client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
         return response.text
     except Exception as e:
         return f"⚠️ Error al comunicarse con Gemini: {str(e)}"
