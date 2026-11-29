@@ -23,9 +23,46 @@ CORS(app)
 api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
     raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
-# Se pueden poner varios modelos separados por coma; si uno está saturado se prueba el siguiente.
-# Ej: set GEMINI_MODEL=gemini-3.8-flash,otro-modelo
+# Modelos preferidos, separados por coma. Ej: set GEMINI_MODEL=gemini-3.8-flash,otro-modelo
+# Si todos fallan, se prueban automáticamente otros modelos Gemini disponibles para la API key.
 GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").split(",") if m.strip()]
+MAX_MODELOS_ALTERNATIVOS = 5
+_modelos_alternativos = None
+
+
+def obtener_modelos_alternativos():
+    """Pide a Google la lista de modelos Gemini de texto disponibles para esta key (se calcula una sola vez)."""
+    global _modelos_alternativos
+    if _modelos_alternativos is not None:
+        return _modelos_alternativos
+
+    excluir = ("embedding", "tts", "image", "audio", "live", "vision", "robotics", "computer-use")
+    candidatos = []
+    try:
+        for m in gemini_client.models.list():
+            nombre = (m.name or "").removeprefix("models/")
+            acciones = m.supported_actions or []
+            if not nombre.startswith("gemini") or "generateContent" not in acciones:
+                continue
+            if any(x in nombre for x in excluir) or nombre in GEMINI_MODELS:
+                continue
+            candidatos.append(nombre)
+    except Exception as e:
+        print(f"No se pudo obtener la lista de modelos de Gemini: {e}")
+        return []
+
+    def prioridad(nombre):
+        # Primero los "flash" (rápidos y baratos), después "flash-lite", después "pro"; versiones estables antes que preview/exp
+        tipo = 0 if "flash" in nombre and "lite" not in nombre else 1 if "lite" in nombre else 2 if "pro" in nombre else 3
+        inestable = 1 if ("preview" in nombre or "exp" in nombre) else 0
+        return (tipo, inestable)
+
+    # Ordenar por nombre descendente (versiones más nuevas primero) y luego por prioridad (sort estable)
+    candidatos.sort(reverse=True)
+    candidatos.sort(key=prioridad)
+    _modelos_alternativos = candidatos[:MAX_MODELOS_ALTERNATIVOS]
+    print(f"Modelos alternativos de Gemini: {_modelos_alternativos}")
+    return _modelos_alternativos
 # timeout en milisegundos: si Gemini no responde en 60 s, se devuelve un error en vez de quedar trabado
 gemini_client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
 
@@ -114,18 +151,38 @@ Pregunta del usuario:
         return f"⚠️ Error al armar la consulta: {e}"
 
     ultimo_error = None
-    for modelo in GEMINI_MODELS:
-        for intento in range(3):
+
+    def probar(modelo, intentos):
+        nonlocal ultimo_error
+        for intento in range(intentos):
             try:
                 response = gemini_client.models.generate_content(model=modelo, contents=prompt)
                 return response.text
             except Exception as e:
                 ultimo_error = e
-                # 503 (saturado) o 429 (límite de uso): esperar y reintentar; otros errores: no tiene sentido reintentar
-                if getattr(e, "code", None) in (429, 503):
+                print(f"Gemini falló con {modelo}: error {getattr(e, 'code', '') or e}")
+                if getattr(e, "code", None) in (400, 401, 403):
+                    raise  # API key inválida o sin permisos: otro modelo no lo arregla
+                # 503 (saturado) o 429 (límite de uso): esperar y reintentar; otros errores: pasar al siguiente modelo
+                if getattr(e, "code", None) in (429, 503) and intento < intentos - 1:
                     time.sleep(2 * (intento + 1))
                     continue
-                break
+                return None
+        return None
+
+    try:
+        # 1) Modelos preferidos, con reintentos
+        for modelo in GEMINI_MODELS:
+            texto = probar(modelo, intentos=3)
+            if texto:
+                return texto
+        # 2) Otros modelos Gemini disponibles para la key, un intento cada uno
+        for modelo in obtener_modelos_alternativos():
+            texto = probar(modelo, intentos=1)
+            if texto:
+                return f"{texto}\n\n(Respondido con el modelo alternativo {modelo})"
+    except Exception:
+        pass  # error de key/permisos: se informa abajo
 
     # Si Gemini no está disponible, igual se devuelve el informe calculado por el modelo de ML
     return (
