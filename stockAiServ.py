@@ -1,4 +1,6 @@
 import os
+import time
+import zlib
 import warnings
 import numpy as np
 import pandas as pd
@@ -21,7 +23,9 @@ CORS(app)
 api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
     raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+# Se pueden poner varios modelos separados por coma; si uno está saturado se prueba el siguiente.
+# Ej: set GEMINI_MODEL=gemini-3.8-flash,otro-modelo
+GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").split(",") if m.strip()]
 # timeout en milisegundos: si Gemini no responde en 60 s, se devuelve un error en vez de quedar trabado
 gemini_client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
 
@@ -29,7 +33,7 @@ gemini_client = genai.Client(api_key=api_key, http_options=types.HttpOptions(tim
 # DATOS FAKE POR CLIENTE
 # ===========================
 def generar_datos_cliente(cliente_id):
-    np.random.seed(hash(cliente_id) % 2**32)
+    np.random.seed(zlib.crc32(cliente_id.encode()))  # semilla fija: mismos datos en cada ejecución
     productos = [
         "Mouse", "Teclado", "Monitor", "Auriculares", "Laptop",
         "Tablet", "Impresora", "Router", "Webcam", "Disco externo"
@@ -106,10 +110,28 @@ Pregunta del usuario:
 {pregunta_usuario}
         """.strip()
 
-        response = gemini_client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-        return response.text
     except Exception as e:
-        return f"⚠️ Error al comunicarse con Gemini: {str(e)}"
+        return f"⚠️ Error al armar la consulta: {e}"
+
+    ultimo_error = None
+    for modelo in GEMINI_MODELS:
+        for intento in range(3):
+            try:
+                response = gemini_client.models.generate_content(model=modelo, contents=prompt)
+                return response.text
+            except Exception as e:
+                ultimo_error = e
+                # 503 (saturado) o 429 (límite de uso): esperar y reintentar; otros errores: no tiene sentido reintentar
+                if getattr(e, "code", None) in (429, 503):
+                    time.sleep(2 * (intento + 1))
+                    continue
+                break
+
+    # Si Gemini no está disponible, igual se devuelve el informe calculado por el modelo de ML
+    return (
+        f"⚠️ Gemini no está disponible en este momento (error {getattr(ultimo_error, 'code', '') or ultimo_error}).\n\n"
+        f"Informe generado por el modelo local:\n{info_restock}"
+    )
 
 # ========================
 # RUTA PRINCIPAL
