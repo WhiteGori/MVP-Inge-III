@@ -99,7 +99,7 @@ Pregunta del usuario:
 {pregunta_usuario}
         """.strip()
 
-        model = genai.GenerativeModel(os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
+        model = genai.GenerativeModel(os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"))
         response = model.generate_content(prompt)
         return response.text
     except Exception as e:
