@@ -10,6 +10,10 @@ from sklearn.ensemble import RandomForestClassifier
 import joblib
 from google import genai
 from google.genai import types
+from dotenv import load_dotenv
+
+# Cargar variables desde el archivo .env que está junto a este script (no se sube a GitHub)
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 # ================
 # CONFIGURACIÓN FLASK
@@ -22,7 +26,9 @@ CORS(app)
 # ========================
 api_key = os.environ.get("GEMINI_API_KEY")
 if not api_key:
-    raise EnvironmentError("⚠️ Falta la variable de entorno GEMINI_API_KEY.")
+    raise EnvironmentError(
+        "⚠️ Falta GEMINI_API_KEY. Copiá .env.example como .env y poné tu API key ahí."
+    )
 # Modelos preferidos, separados por coma. Ej: set GEMINI_MODEL=gemini-3.8-flash,otro-modelo
 # Si todos fallan, se prueban automáticamente otros modelos Gemini disponibles para la API key.
 GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").split(",") if m.strip()]

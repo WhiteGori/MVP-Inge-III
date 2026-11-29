@@ -6,3 +6,4 @@ scikit-learn
 joblib
 google-genai
 redis
+python-dotenv
