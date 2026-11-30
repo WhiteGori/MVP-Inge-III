@@ -68,17 +68,21 @@
       const cliente = document.getElementById("cliente").value.trim();
       const pregunta = document.getElementById("pregunta").value.trim();
 
-      fetch(`/preguntar/${cliente}`, {
+      // Si el HTML se abre con doble clic (file://), apuntar al servidor Flask local
+      const base = location.protocol === "file:" ? "http://127.0.0.1:5000" : "";
+      document.getElementById("respuesta").textContent = "Consultando...";
+
+      fetch(`${base}/preguntar/${encodeURIComponent(cliente)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pregunta })
       })
       .then(res => res.json())
       .then(data => {
-        document.getElementById("respuesta").textContent = data.respuesta || "⚠️ Sin respuesta.";
+        document.getElementById("respuesta").textContent = data.respuesta || data.error || "⚠️ Sin respuesta.";
       })
       .catch(err => {
-        document.getElementById("respuesta").textContent = "⚠️ Error al consultar el agente.";
+        document.getElementById("respuesta").textContent = "⚠️ Error al consultar el agente. ¿Está corriendo el servidor (python stockAiServ.py)?";
         console.error(err);
       });
     }
